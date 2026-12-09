@@ -17,7 +17,8 @@ var gl;
 var lit = {}, pts = {}, cpy = {};
 
 // GPU에 올린 기하
-var roomGPU, boxGPU, pictureGPU, recursiveGPU, gasketGPU;
+var roomGPU, boxGPU, pictureGPU, recursiveGPU, gasketGPU, sculptureGPU;
+var sculptInfo = { level: 0, m: 0, cubes: 0, faces: 0, matches: false, ms: 0 };
 var floorTexture;
 
 // 무작위 점 캔버스와 지난 작품
@@ -64,6 +65,8 @@ window.onload = function init()
     setRule( RULE_PRESETS.carpet.cells, 0 );
     recursiveGPU = { count: 0, position: gl.createBuffer(), positionSize: 2, normal: null, texcoord: null, cell: gl.createBuffer() };
     rebuildRecursive();
+    sculptureGPU = { count: 0, position: gl.createBuffer(), positionSize: 3, normal: gl.createBuffer(), texcoord: null, cell: gl.createBuffer() };
+    rebuildSculpture();
 
     var g = buildGasket( GASKET_LEVEL );
     gasketGPU = { count: g.count, position: makeBuffer( g.positions ), positionSize: 2,
@@ -179,6 +182,24 @@ function rebuildRecursive()
     recursiveStale = false;
 }
 
+// 3D 조각: 칸이나 단계가 바뀔 때만 다시 만든다 (비틀기는 쓰지 않는다)
+function rebuildSculpture()
+{
+    var t0 = performance.now();
+    var s = buildSculpture( recursionLevel );
+
+    gl.bindBuffer( gl.ARRAY_BUFFER, sculptureGPU.position );
+    gl.bufferData( gl.ARRAY_BUFFER, s.positions, gl.STATIC_DRAW );
+    gl.bindBuffer( gl.ARRAY_BUFFER, sculptureGPU.normal );
+    gl.bufferData( gl.ARRAY_BUFFER, s.normals, gl.STATIC_DRAW );
+    gl.bindBuffer( gl.ARRAY_BUFFER, sculptureGPU.cell );
+    gl.bufferData( gl.ARRAY_BUFFER, s.cells, gl.STATIC_DRAW );
+    sculptureGPU.count = s.count;
+
+    sculptInfo = { level: s.level, m: s.m, cubes: s.cubes, faces: s.faces, matches: s.matches,
+                   ms: performance.now() - t0 };
+}
+
 // 3x3 칸을 바꿀 때: 지금 그림을 옆 벽에 걸고, 세 전시물을 새 규칙으로 다시 시작한다
 function applyCells( cells )
 {
@@ -187,6 +208,7 @@ function applyCells( cells )
 
     setRule( cells, Rule.twist );
     rebuildRecursive();
+    rebuildSculpture();
     carpetCanvas.reset();
     updateRuleUI();
 }
@@ -211,6 +233,7 @@ function setLevel( n )
     if ( n === recursionLevel ) return;
     recursionLevel = n;
     rebuildRecursive();
+    rebuildSculpture();
     updateRuleUI();
 }
 
@@ -342,7 +365,8 @@ function render( now )
     lastTime = now;
     var t0 = performance.now();
 
-    updateCamera( dt, keys );
+    if ( Inspect.on ) updateInspect( dt );      // 조각 보기에서는 걷지 않고 투영 전환과 회전만 보간한다
+    else updateCamera( dt, keys );
     if ( autoTwist ) setTwist( ( Rule.twist + 20 * dt ) % 360, true );
 
     // 무작위 점: 한 프레임에 2,000개씩 캔버스 텍스처에 더 찍는다
@@ -353,15 +377,29 @@ function render( now )
     }
     if ( !gasketCanvas.full() ) gasketCanvas.addPoints( BATCH );
 
-    // 전시실
     gl.bindFramebuffer( gl.FRAMEBUFFER, null );
     gl.viewport( 0, 0, canvas.width, canvas.height );
-    gl.clearColor( 0.08, 0.08, 0.09, 1.0 );
-    gl.clear( gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT );
+    gl.useProgram( lit.program );
 
-    viewMatrix = cameraViewMatrix();
-    setLights( viewMatrix );
-    drawScene( false );
+    if ( Inspect.on ) {
+        // 조각 보기: 종이 색 바탕에 조각만. 정사영이면 앞면만 남아 2D 그림과 같아진다
+        gl.clearColor( PAPER[0], PAPER[1], PAPER[2], 1.0 );
+        gl.clear( gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT );
+        var cam = inspectCamera( canvas.width / canvas.height );
+        viewMatrix = cam.view;
+        gl.uniformMatrix4fv( lit.projectionMatrix, false, flatten( cam.projection ) );
+        setLights( viewMatrix );
+        drawSculptureOnly();
+    }
+    else {
+        // 전시실
+        gl.clearColor( 0.08, 0.08, 0.09, 1.0 );
+        gl.clear( gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT );
+        viewMatrix = cameraViewMatrix();
+        gl.uniformMatrix4fv( lit.projectionMatrix, false, flatten( projectionMatrix ) );
+        setLights( viewMatrix );
+        drawScene( false );
+    }
 
     var jsMs = performance.now() - t0;
     frameMs = 0.9 * frameMs + 0.1 * jsMs;
@@ -425,16 +463,23 @@ function setupUI()
     window.addEventListener( "blur", function () { keys = {}; } );
 
     canvas.addEventListener( "mousedown", function ( e ) {
-        drag = { x: e.clientX, lastX: e.clientX, moved: false };
+        drag = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
     });
     window.addEventListener( "mousemove", function ( e ) {
         if ( !drag ) return;
-        if ( Math.abs( e.clientX - drag.x ) > 4 ) drag.moved = true;
-        if ( drag.moved ) {
+        if ( Math.abs( e.clientX - drag.x ) > 4 || Math.abs( e.clientY - drag.y ) > 4 ) drag.moved = true;
+        if ( drag.moved && Inspect.on ) {
+            // 조각 보기: 좌우로 끌면 조각 둘레를 돌고, 위아래로 끌면 내려다보는 각이 바뀐다
+            Inspect.turn = null;
+            Inspect.yaw += ( e.clientX - drag.lastX ) * 0.3;
+            Inspect.pitch = Math.max( -89.9, Math.min( 0, Inspect.pitch - ( e.clientY - drag.lastY ) * 0.3 ) );
+        }
+        else if ( drag.moved ) {
             Camera.flight = null;
             Camera.yaw += ( e.clientX - drag.lastX ) * 0.15;
         }
         drag.lastX = e.clientX;
+        drag.lastY = e.clientY;
     });
     window.addEventListener( "mouseup", function ( e ) {
         if ( drag && !drag.moved ) clickAt( e );
@@ -452,10 +497,25 @@ function onKeyDown( e )
 
     if ( e.code.indexOf( "Digit" ) === 0 ) {
         var n = parseInt( e.code.substr( 5 ) );
-        if ( n >= 1 && n <= VIEW_PRESETS.length ) { goToPreset( n - 1 ); hideInfo(); }
+        if ( n >= 1 && n <= VIEW_PRESETS.length ) {
+            if ( Inspect.on ) exitInspect();
+            goToPreset( n - 1 );
+            hideInfo();
+        }
         return;
     }
+    if ( Inspect.on ) {
+        // 조각 보기: 방향키는 걷기 대신 조각을 90°씩 돌리거나 위에서 본다
+        switch ( e.code ) {
+            case "ArrowLeft":  turnInspect( -90 ); return;
+            case "ArrowRight": turnInspect( 90 ); return;
+            case "ArrowUp":    turnInspect( 0, -89.9 ); return;
+            case "ArrowDown":  turnInspect( 0, 0 ); return;
+            case "Escape":     exitInspect(); updateHUD(); return;
+        }
+    }
     switch ( e.code ) {
+        case "KeyP": hideInfo(); toggleProjection(); break;
         case "BracketLeft":  setLevel( recursionLevel - 1 ); break;
         case "BracketRight": setLevel( recursionLevel + 1 ); break;
         case "KeyC": toggleColor(); break;
@@ -472,13 +532,14 @@ function onKeyDown( e )
 // 04강 윈도우 좌표 -> 캔버스 픽셀: y축은 위아래가 반대다
 function clickAt( e )
 {
+    if ( Inspect.on ) return;                   // 조각 보기에서는 끌기만 쓴다
     var rect = canvas.getBoundingClientRect();
     var x = Math.floor( ( e.clientX - rect.left ) * canvas.width / rect.width );
     var y = Math.floor( canvas.height - ( e.clientY - rect.top ) * canvas.height / rect.height ) - 1;
 
     var id = pickExhibit( x, y );
-    if ( id > 0 && id <= EXHIBITS.length ) {
-        var ex = EXHIBITS[ id - 1 ];
+    var ex = ( id > 0 && id <= EXHIBITS.length ) ? EXHIBITS[ id - 1 ] : ( id === SCULPTURE.id ? SCULPTURE : null );
+    if ( ex ) {
         flyTo( ex.pose.x, ex.pose.z, ex.pose.yaw );
         selected = ex;
         showInfo( ex );
@@ -528,6 +589,10 @@ function updateHUD()
     setText( "hudChaos", fmt( gen.total ) + " / " + fmt( MAX_POINTS ) + "점" );
     var cov = gen.coverage();
     setText( "hudCover", "4단계 " + pct( cov[0] ) + " · 5단계 " + pct( cov[1] ) );
+    var si = sculptInfo;
+    var view = !Inspect.on ? "" : ( Inspect.ortho ? " · 정사영" : " · 원근 " + Inspect.fov.toFixed( 1 ) + "°" );
+    setText( "hudSculpt", si.m === 0 ? "세 방향을 모두 만족하는 칸이 없음"
+                          : si.level + "단계 · 정육면체 " + fmt( si.cubes ) + "개 · 차원 " + ruleDimension( si.m ).toFixed( 3 ) + view );
     setText( "hudFps", Math.round( fps ) + " FPS · 프레임 " + frameMs.toFixed( 1 ) + " ms" );
     if ( bench ) {
         setText( "benchText", "성능 측정 중 " + ( bench.phase + 1 ) + "/3: " + BENCH_PHASES[ bench.phase ] +
@@ -605,6 +670,15 @@ function showInfo( ex )
             title = "교재 원본: 재귀 분할 Gasket";
             body = [ "gasket2.js의 divideTriangle, " + GASKET_LEVEL + "단계 · 삼각형 " + fmt( Math.pow( 3, GASKET_LEVEL ) ) + "개",
                      "03강 p.54는 --count 뒤 count-1을 넘기지만 원본처럼 count를 넘겼다." ];
+            break;
+        case "sculpture":
+            var si = sculptInfo;
+            title = "3D 조각: 같은 규칙의 3차원판";
+            body = [ "작은 정육면체 (i, j, k)는 앞·옆·위에서 본 칸이 모두 남긴 칸일 때 남긴다. Carpet이면 Menger 스펀지가 된다.",
+                     "3×3×3 = 27칸 중 " + si.m + "칸을 남김 · " + si.level + "단계 정육면체 " + fmt( si.cubes ) + "개 · 보이는 면 " + fmt( si.faces ) +
+                     "개 · 차원 log " + si.m + " / log 3 = " + ( si.m ? ruleDimension( si.m ).toFixed( 3 ) : "-" ),
+                     si.matches ? "P 키: 원근을 정사영으로 바꾸면 앞면이 2D 그림과 같아진다."
+                                : "이 규칙은 세 방향 조건 때문에 앞에서 본 모양이 2D 규칙과 다르다." ];
             break;
         case "gasketChaos":
             title = "교재 원본: 무작위 점 Gasket";

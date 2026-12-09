@@ -6,6 +6,7 @@
 //  뒷벽   : 재귀 분할 | 계층 모델 | 무작위 점   (같은 규칙을 세 가지 방법으로)
 //  왼쪽 벽 : 지난 작품 네 칸 (규칙을 바꿀 때 이전 그림을 옮겨 건다)
 //  오른쪽 벽: 교재 원본 Gasket 한 쌍 (재귀 분할 | 무작위 점)
+//  앞벽 앞 : 같은 규칙으로 만든 3D 조각 (받침대 위)
 // ---------------------------------------------------------------------------
 
 var PICTURE_Y = 1.75;        // 그림 중심 높이 (m)
@@ -40,6 +41,22 @@ var EXHIBITS = [
     { id: 9, kind: "gasketChaos", wall: "right", u:  1.6,  size: 2.0 }
 ];
 
+// 3D 조각: 앞벽 앞 받침대 위의 0.9 m 정육면체. 작품 번호 10 (색상으로 선택하기에 쓴다)
+var SCULPTURE = { id: 10, kind: "sculpture", x: 0.0, z: 3.9, size: 0.9, base: 0.6, width: 1.1 };
+var PEDESTAL_COLOR = vec4( 0.86, 0.85, 0.82, 1.0 );
+
+function placeSculpture()
+{
+    var S = SCULPTURE;
+    S.center = vec3( S.x, S.base + S.size / 2, S.z );
+    // 조각 좌표 [0,1]^3 -> 세계. y축으로 180° 돌려 두면, 방 안쪽에서 볼 때 조각의 +x가 오른쪽,
+    // +y가 위, +z가 관람객 쪽이 되어 앞면이 2D 그림과 같은 방향으로 보인다
+    S.matrix = mult( translate( S.x, S.base, S.z ),
+               mult( rotateY( 180 ), mult( scalem( S.size, S.size, S.size ), translate( -0.5, 0, -0.5 ) ) ) );
+    S.pedestalMatrix = mult( translate( S.x, S.base / 2, S.z ), scalem( S.width, S.base, S.width ) );
+    S.pose = { x: S.x, z: S.z - 3.3, yaw: 180 };
+}
+
 // 벽 위의 점 u에서 그림의 좌표계(x 오른쪽, y 위, z 방 안쪽)를 세계 좌표로 옮기는 행렬
 function wallBase( wall, u )
 {
@@ -66,6 +83,7 @@ function placeExhibits()
         else if ( ex.wall === "left" ) ex.pose = { x: ROOM.xmin + d, z: ex.u, yaw: -90 };
         else                           ex.pose = { x: ROOM.xmax - d, z: ex.u, yaw: 90 };
     });
+    placeSculpture();
 }
 
 
@@ -96,6 +114,11 @@ function initLights()
     });
     [ -1.6, 1.6 ].forEach( function ( u ) {
         addSpot( ROOM.xmax - SPOT_DISTANCE, SPOT_HEIGHT, u, ROOM.xmax, SPOT_AIM_Y, u );
+    });
+    // 3D 조각: 관람객 쪽 위 양옆에서 조각 가운데를 겨눈다. 앞면과 윗면, 양 옆면이 다르게 밝아진다
+    var c = SCULPTURE.base + SCULPTURE.size / 2;
+    [ -1.3, 1.3 ].forEach( function ( dx ) {
+        addSpot( SCULPTURE.x + dx, SPOT_HEIGHT, SCULPTURE.z - 2.0, SCULPTURE.x, c, SCULPTURE.z );
     });
 }
 
@@ -217,7 +240,30 @@ function drawScene( pick )
         if ( pick ) gl.uniform4f( lit.uPickColor, ex.id / 255, 0, 0, 1 );
         drawPicture( ex, pick );
     }
+
+    // 3D 조각과 받침대 (고를 때는 둘 다 조각의 번호로 칠한다)
+    if ( pick ) gl.uniform4f( lit.uPickColor, SCULPTURE.id / 255, 0, 0, 1 );
+    setMaterial( MODE_COLOR, PEDESTAL_COLOR, 0.10 );
+    drawMesh( boxGPU, SCULPTURE.pedestalMatrix );
+    drawSculpture();
     gl.uniform1i( lit.uPick, 0 );
+}
+
+// 조각 보기에서는 방과 그림 없이 조각만 그린다 (바탕은 그림의 종이 색)
+function drawSculptureOnly()
+{
+    gl.useProgram( lit.program );
+    disableAttribArrays();
+    gl.uniform1i( lit.uPick, 0 );
+    gl.uniform1i( lit.uColorCells, colorCells ? 1 : 0 );
+    drawSculpture();
+}
+
+function drawSculpture()
+{
+    if ( !sculptureGPU || sculptureGPU.count === 0 ) return;
+    setMaterial( MODE_INK, null, 0.25 );
+    drawMesh( sculptureGPU, SCULPTURE.matrix );
 }
 
 function drawPicture( ex, pick )

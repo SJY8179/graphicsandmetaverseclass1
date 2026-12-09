@@ -411,3 +411,125 @@ function boxDimension( ink, size )
     }
     return { dim: sxy / sxx, counts: counts };
 }
+
+
+// ---------------------------------------------------------------------------
+//  3D 조각: 같은 3x3 규칙으로 만든 3x3x3 규칙
+//
+//  작은 정육면체 (i, j, k)는 앞(i, j), 옆(k, j), 위(i, k) 세 방향으로 비춘 칸이 모두
+//  남긴 칸일 때만 남긴다. Carpet이면 좌표 두 개 이상이 가운데(1)인 7칸이 빠져 20칸이
+//  남는 Menger 스펀지가 된다. 단계마다 자릿수가 따로 정해지므로, 첫 단계에서 앞면 투영이
+//  2D 규칙과 같으면 몇 단계를 내려가도 앞에서 평행하게 본 모양은 2D 그림과 같다.
+//
+//  WebGL을 쓰지 않는다. 정점 배열만 만들고, 버퍼에 올리는 일은 main.js가 한다.
+// ---------------------------------------------------------------------------
+
+var SCULPT_MAX_LEVEL = 3;       // Carpet 3단계 = 정육면체 8,000개, 보이는 면 18,048개
+
+function ruleHas( cells, x, y ) { return cells.indexOf( y * GRID + x ) >= 0; }
+
+function sculptureCells( cells )
+{
+    var list = [];
+    for ( var k = 0; k < GRID; ++k )
+        for ( var j = 0; j < GRID; ++j )
+            for ( var i = 0; i < GRID; ++i )
+                if ( ruleHas( cells, i, j ) && ruleHas( cells, k, j ) && ruleHas( cells, i, k ) )
+                    list.push( [ i, j, k ] );
+    return list;
+}
+
+// 앞에서 본 칸(i, j) 모음이 2D 규칙과 같은지. 같으면 정사영 앞면이 2D 그림과 같다
+function sculptureMatchesRule( list, cells )
+{
+    var seen = {};
+    list.forEach( function ( c ) { seen[ c[1] * GRID + c[0] ] = true; } );
+    return Object.keys( seen ).length === cells.length &&
+           cells.every( function ( c ) { return seen[c]; } );
+}
+
+// 면마다 바깥 법선 n과, u x v = n이 되는 두 변 u, v (바깥에서 보면 반시계 방향)
+var CUBE_FACES = [
+    { n: [  1, 0, 0 ], o: [ 1, 0, 0 ], u: [ 0, 1, 0 ], v: [ 0, 0, 1 ] },
+    { n: [ -1, 0, 0 ], o: [ 0, 0, 0 ], u: [ 0, 0, 1 ], v: [ 0, 1, 0 ] },
+    { n: [ 0,  1, 0 ], o: [ 0, 1, 0 ], u: [ 0, 0, 1 ], v: [ 1, 0, 0 ] },
+    { n: [ 0, -1, 0 ], o: [ 0, 0, 0 ], u: [ 1, 0, 0 ], v: [ 0, 0, 1 ] },
+    { n: [ 0, 0,  1 ], o: [ 0, 0, 1 ], u: [ 1, 0, 0 ], v: [ 0, 1, 0 ] },
+    { n: [ 0, 0, -1 ], o: [ 0, 0, 0 ], u: [ 0, 1, 0 ], v: [ 1, 0, 0 ] }
+];
+
+// level 단계 조각을 단위 정육면체 [0,1]^3 안에 만든다.
+// 칸을 3배씩 나눠 내려간 뒤 격자에 표시하고, 이웃 칸이 비어 있는 면만 삼각형 두 개로 만든다
+// (붙어 있는 면은 보이지 않으므로 그리지 않는다).
+function buildSculpture( level )
+{
+    var C = sculptureCells( Rule.cells );
+    var n = Math.max( 1, Math.min( SCULPT_MAX_LEVEL, level ) );
+    var G = Math.pow( GRID, n );
+    var grid = new Uint8Array( G * G * G );      // 0 = 빈 칸, 1 + (첫 단계 앞면 칸 번호)
+
+    var cubes = [ [ 0, 0, 0, 0 ] ];
+    for ( var d = 0; d < n; ++d ) {
+        var next = [];
+        for ( var a = 0; a < cubes.length; ++a ) {
+            var p = cubes[a];
+            for ( var b = 0; b < C.length; ++b ) {
+                var c = C[b];
+                // 칸별 색은 첫 단계에서 앞에서 본 칸 번호로 정한다 (2D 그림의 칸별 색과 같은 자리)
+                next.push( [ 3 * p[0] + c[0], 3 * p[1] + c[1], 3 * p[2] + c[2], ( d === 0 ) ? c[1] * GRID + c[0] : p[3] ] );
+            }
+        }
+        cubes = next;
+    }
+    if ( C.length === 0 ) cubes = [];
+    for ( a = 0; a < cubes.length; ++a ) {
+        var q = cubes[a];
+        grid[ ( q[2] * G + q[1] ) * G + q[0] ] = 1 + q[3];
+    }
+
+    function filled( x, y, z ) {
+        if ( x < 0 || y < 0 || z < 0 || x >= G || y >= G || z >= G ) return false;
+        return grid[ ( z * G + y ) * G + x ] > 0;
+    }
+
+    // 먼저 보이는 면의 수를 세어 배열 크기를 정한 뒤 채운다
+    var faces = 0, f, q2;
+    for ( a = 0; a < cubes.length; ++a ) {
+        q2 = cubes[a];
+        for ( f = 0; f < 6; ++f ) {
+            var nn = CUBE_FACES[f].n;
+            if ( !filled( q2[0] + nn[0], q2[1] + nn[1], q2[2] + nn[2] ) ) faces++;
+        }
+    }
+
+    var positions = new Float32Array( 18 * faces );
+    var normals = new Float32Array( 18 * faces );
+    var cellIds = new Float32Array( 6 * faces );
+    var v = 0, s = 1 / G;
+    for ( a = 0; a < cubes.length; ++a ) {
+        q2 = cubes[a];
+        for ( f = 0; f < 6; ++f ) {
+            var F = CUBE_FACES[f];
+            if ( filled( q2[0] + F.n[0], q2[1] + F.n[1], q2[2] + F.n[2] ) ) continue;
+            var corner = [];
+            for ( var t = 0; t < 4; ++t ) {
+                var du = ( t === 1 || t === 2 ) ? 1 : 0, dv = ( t >= 2 ) ? 1 : 0;
+                corner.push( [ ( q2[0] + F.o[0] + du * F.u[0] + dv * F.v[0] ) * s,
+                               ( q2[1] + F.o[1] + du * F.u[1] + dv * F.v[1] ) * s,
+                               ( q2[2] + F.o[2] + du * F.u[2] + dv * F.v[2] ) * s ] );
+            }
+            [ 0, 1, 2, 0, 2, 3 ].forEach( function ( idx ) {
+                positions.set( corner[idx], 3 * v );
+                normals.set( F.n, 3 * v );
+                cellIds[v] = q2[3];
+                v++;
+            });
+        }
+    }
+
+    return {
+        positions: positions, normals: normals, cells: cellIds, count: v,
+        level: n, m: C.length, cubes: cubes.length, faces: faces,
+        matches: C.length > 0 && sculptureMatchesRule( C, Rule.cells )
+    };
+}

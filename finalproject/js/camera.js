@@ -15,14 +15,15 @@ var WALL_MARGIN = 0.45;    // 벽에서 이만큼 떨어진 곳까지만 갈 수
 
 var Camera = { x: 0.0, z: 4.2, yaw: 0.0, flight: null };
 
-// 시점 프리셋 (숫자 키 1 ~ 6)
+// 시점 프리셋 (숫자 키 1 ~ 7)
 var VIEW_PRESETS = [
-    { name: "전시실 전체",        x:  5.0, z:  4.3, lookX: -1.0, lookZ: -2.0 },
+    { name: "전시실 전체",        x:  5.0, z:  3.4, lookX: -1.0, lookZ: -2.2 },
     { name: "뒷벽 세 작품",       x:  0.0, z:  2.6, yaw:   0 },
     { name: "재귀 분할 가까이",   x: -3.4, z: -3.6, yaw:   0 },
     { name: "재귀 분할 멀리",     x: -3.4, z:  4.5, yaw:   0 },
     { name: "지난 작품 벽",       x: -1.3, z:  0.0, yaw: -90 },
-    { name: "교재 원본 Gasket",   x:  2.2, z:  0.0, yaw:  90 }
+    { name: "교재 원본 Gasket",   x:  2.2, z:  0.0, yaw:  90 },
+    { name: "3D 조각",            x:  0.0, z:  0.6, yaw: 180 }
 ];
 
 function forwardOf( yaw )
@@ -41,6 +42,14 @@ function clampToRoom()
 {
     Camera.x = Math.max( ROOM.xmin + WALL_MARGIN, Math.min( ROOM.xmax - WALL_MARGIN, Camera.x ) );
     Camera.z = Math.max( ROOM.zmin + WALL_MARGIN, Math.min( ROOM.zmax - WALL_MARGIN, Camera.z ) );
+
+    // 조각 받침대를 뚫고 지나가지 않게, 받침대 중심에서 1 m 안으로는 들어가지 않는다
+    var dx = Camera.x - SCULPTURE.x, dz = Camera.z - SCULPTURE.z;
+    var d = Math.sqrt( dx * dx + dz * dz );
+    if ( d < 1.0 && d > 1e-6 ) {
+        Camera.x = SCULPTURE.x + dx / d;
+        Camera.z = SCULPTURE.z + dz / d;
+    }
 }
 
 function updateCamera( dt, keys )
@@ -101,4 +110,101 @@ function cameraViewMatrix()
     var eye = vec3( Camera.x, EYE_HEIGHT, Camera.z );
     var at  = vec3( Camera.x + fw[0] * Math.cos( p ), EYE_HEIGHT + Math.sin( p ), Camera.z + fw[1] * Math.cos( p ) );
     return lookAt( eye, at, vec3( 0, 1, 0 ) );
+}
+
+
+// ---------------------------------------------------------------------------
+//  조각 보기: 3D 조각을 가운데 두고 도는 카메라 (07강 원근 투영과 평행 투영)
+//
+//  원근에서 정사영으로 바꿀 때는 시야각을 줄이면서 카메라를 뒤로 물린다. 조각 중심을 지나는
+//  면이 화면에서 늘 같은 크기(세로 절반 INSPECT_HALF)로 보이도록 거리를
+//  dist = INSPECT_HALF / tan(fov / 2)로 둔다 (dolly zoom). 시야각이 0에 가까워지면 투영선이
+//  평행해지므로, 마지막에 ortho()로 바꿔도 화면이 거의 그대로 이어진다.
+//  정사영에서는 구멍의 옆벽이 시선과 나란해져 보이지 않으므로, 앞면만 남아 2D 그림과 같아진다.
+// ---------------------------------------------------------------------------
+
+var INSPECT_FOV = 50;          // 원근일 때 세로 시야각(도)
+var ORTHO_FOV = 0.5;           // 이 각까지 줄인 뒤 정사영으로 바꾼다
+var INSPECT_HALF = 0.75;       // 조각 중심을 지나는 면에서 화면 세로 절반에 들어가는 길이(m)
+
+var Inspect = { on: false, yaw: 180, pitch: 0, fov: INSPECT_FOV, ortho: false, zoom: null, turn: null };
+
+function enterInspect()
+{
+    Inspect.on = true;
+    Inspect.yaw = 180;             // 전시실 안쪽에서 조각 앞면을 보는 방향
+    Inspect.pitch = 0;
+    Inspect.fov = INSPECT_FOV;
+    Inspect.ortho = false;
+    Inspect.zoom = null;
+    Inspect.turn = null;
+    document.body.classList.add( "inspecting" );
+}
+
+function exitInspect()
+{
+    Inspect.on = false;
+    Inspect.zoom = null;
+    Inspect.turn = null;
+    document.body.classList.remove( "inspecting" );
+}
+
+// P 키: 원근 <-> 정사영. 시야각을 로그 눈금으로 보간해 줄어드는 빠르기가 고르게 보이게 한다
+function toggleProjection()
+{
+    if ( !Inspect.on ) enterInspect();
+    var goingOrtho = Inspect.zoom ? Inspect.zoom.to === ORTHO_FOV : Inspect.ortho;
+    Inspect.ortho = false;
+    Inspect.zoom = { from: Inspect.fov, to: goingOrtho ? INSPECT_FOV : ORTHO_FOV, t: 0, duration: 2.0 };
+}
+
+// 방향 바꾸기: dyaw만큼 돌고, pitch를 주면 그 높이로 (위에서 보기 -89.9, 앞에서 보기 0)
+function turnInspect( dyaw, pitch )
+{
+    Inspect.turn = {
+        yaw0: Inspect.yaw, yaw1: Inspect.yaw + dyaw,
+        pitch0: Inspect.pitch, pitch1: ( pitch === undefined ) ? Inspect.pitch : pitch,
+        t: 0, duration: 0.8
+    };
+}
+
+function updateInspect( dt )
+{
+    if ( !Inspect.on ) return;
+    var z = Inspect.zoom;
+    if ( z ) {
+        z.t += dt;
+        var s = Math.min( z.t / z.duration, 1.0 ), e = s * s * ( 3 - 2 * s );
+        Inspect.fov = Math.exp( Math.log( z.from ) + ( Math.log( z.to ) - Math.log( z.from ) ) * e );
+        if ( s >= 1.0 ) {
+            Inspect.fov = z.to;
+            Inspect.ortho = ( z.to === ORTHO_FOV );
+            Inspect.zoom = null;
+        }
+    }
+    var t = Inspect.turn;
+    if ( t ) {
+        t.t += dt;
+        var s2 = Math.min( t.t / t.duration, 1.0 ), e2 = s2 * s2 * ( 3 - 2 * s2 );
+        Inspect.yaw = t.yaw0 + ( t.yaw1 - t.yaw0 ) * e2;
+        Inspect.pitch = t.pitch0 + ( t.pitch1 - t.pitch0 ) * e2;
+        if ( s2 >= 1.0 ) Inspect.turn = null;
+    }
+}
+
+// 조각 보기의 뷰 행렬과 투영 행렬. 조각 반지름이 0.8 m보다 작으므로 앞뒤로 1.2 m만 남긴다
+function inspectCamera( aspect )
+{
+    var dist = INSPECT_HALF / Math.tan( radians( Inspect.fov / 2 ) );
+    var y = radians( Inspect.yaw ), p = radians( Inspect.pitch );
+    var f = [ Math.cos( p ) * Math.sin( y ), Math.sin( p ), -Math.cos( p ) * Math.cos( y ) ];
+    var c = SCULPTURE.center;
+    var eye = vec3( c[0] - f[0] * dist, c[1] - f[1] * dist, c[2] - f[2] * dist );
+    var near = Math.max( 0.05, dist - 1.2 ), far = dist + 1.2;
+    var h = INSPECT_HALF;
+    return {
+        view: lookAt( eye, c, vec3( 0, 1, 0 ) ),
+        projection: Inspect.ortho ? ortho( -h * aspect, h * aspect, -h, h, near, far )
+                                  : perspective( Inspect.fov, aspect, near, far )
+    };
 }

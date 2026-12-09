@@ -51,6 +51,13 @@ body.hide-ui .panel { display: none; }
 #measure { left: 12px;  bottom: 58px; width: 330px; }
 #info    { right: 12px; bottom: 58px; width: 300px; }
 #help    { left: 50%; bottom: 10px; transform: translateX( -50% ); font-size: 11px; color: #b8c2d6; text-align: center; white-space: nowrap; }
+#helpInspect { display: none; left: 50%; bottom: 10px; transform: translateX( -50% ); font-size: 12px; color: #d8def0; text-align: center; white-space: nowrap; }
+
+/* 조각 보기: 아래 안내만 바꾸고 계측 창은 가린다 */
+body.inspecting #help,
+body.inspecting #measure { display: none; }
+body.inspecting #helpInspect { display: block; }
+body.hide-ui.inspecting #helpInspect { display: none; }
 
 button {
     font: inherit;

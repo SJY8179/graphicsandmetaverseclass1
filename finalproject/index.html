@@ -51,7 +51,7 @@ void main()
     precision mediump float;
 #endif
 
-const int NUM_SPOTS = 7;
+const int NUM_SPOTS = 9;        // 그림 7개 + 3D 조각 2개
 
 varying vec3 fPosition;
 varying vec3 fNormal;
@@ -217,6 +217,7 @@ void main()
     <div class="row">계층 모델 <b id="hudHier"></b></div>
     <div class="row">무작위 점 <b id="hudChaos"></b></div>
     <div class="row">커버리지 <b id="hudCover"></b></div>
+    <div class="row">3D 조각 <b id="hudSculpt"></b></div>
     <div class="row">성능 <b id="hudFps"></b></div>
 </div>
 
@@ -272,8 +273,13 @@ void main()
 </div>
 
 <div id="help" class="panel">
-    W/S·↑/↓ 이동 · A/D 옆걸음 · ←/→ 회전 · 마우스 끌기 회전 · 작품 클릭: 앞으로 이동<br>
-    1~6 시점 · [ ] 재귀 단계 · C 칸별 색 · R 다시 그리기 · H 그림 걸기 · M 밉맵 · T 자동 비틀기 · B 성능 측정 · U 화면 정보 숨기기
+    W/S·↑/↓ 이동 · A/D 옆걸음 · ←/→ 회전 · 마우스 끌기 회전 · 작품 클릭: 앞으로 이동 · P 조각 정사영 보기<br>
+    1~7 시점 · [ ] 재귀 단계 · C 칸별 색 · R 다시 그리기 · H 그림 걸기 · M 밉맵 · T 자동 비틀기 · B 성능 측정 · U 화면 정보 숨기기
+</div>
+
+<div id="helpInspect" class="panel">
+    <b>조각 보기</b> · P 원근 ↔ 정사영 · ←/→ 90° 돌리기 · ↑ 위에서 · ↓ 앞에서 · 마우스 끌기 회전<br>
+    규칙 편집기 · [ ] 단계 · C 칸별 색 · Esc 전시실로 돌아가기
 </div>
 </body>
 </html>
