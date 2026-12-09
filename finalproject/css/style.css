@@ -94,3 +94,9 @@ input[type=range] { width: 110px; vertical-align: middle; }
 }
 #measureTable th { color: #8cb9e8; font-weight: 600; }
 #measureTable td:first-child, #measureTable th:first-child { text-align: left; }
+
+#benchText { margin-top: 6px; color: #d6deec; }
+#benchTable { border-collapse: collapse; width: 100%; margin-top: 4px; font-size: 11px; }
+#benchTable th, #benchTable td { border-bottom: 1px solid rgba( 140, 185, 232, 0.18 ); padding: 2px 3px; text-align: right; }
+#benchTable th { color: #8cb9e8; font-weight: 600; }
+#benchTable td:first-child, #benchTable th:first-child { text-align: left; }

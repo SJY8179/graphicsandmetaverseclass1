@@ -169,9 +169,17 @@ ChaosCanvas.prototype.addPoints = function ( n )
     unbindCanvas();
     gl.enable( gl.DEPTH_TEST );
 
-    refreshMipmap( this.mono );
-    refreshMipmap( this.color );
+    // 밉맵은 지금 그림에 입혀진 쪽만 다시 만든다. 다른 쪽은 C 키로 바꿀 때 만든다
+    refreshMipmap( colorCells ? this.color : this.mono );
+    this.staleMipmap = true;
     return n;
+};
+
+// C 키로 단색/칸별 색을 바꾼 직후, 새로 보이는 텍스처의 밉맵을 최신으로 맞춘다
+ChaosCanvas.prototype.syncMipmap = function ()
+{
+    if ( !this.staleMipmap ) return;
+    refreshMipmap( colorCells ? this.color : this.mono );
 };
 
 

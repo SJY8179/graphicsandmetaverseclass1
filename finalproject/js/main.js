@@ -244,6 +244,8 @@ function resetCanvases()
 function toggleColor()
 {
     colorCells = !colorCells;
+    carpetCanvas.syncMipmap();
+    gasketCanvas.syncMipmap();
     updateRuleUI();
 }
 
@@ -267,13 +269,76 @@ function measureMilestones()
 
 
 // ---------------------------------------------------------------------------
+//  성능 측정 (B 키)
+//  ① 무작위 점을 처음부터 다시 찍는 동안(0 → 40만 점), ② 다 찍은 뒤 3초, ③ 자동 비틀기 5초
+//  세 구간에서 프레임 간격과 자바스크립트 시간을 기록해 계측 창에 표로 보여 준다.
+//  구간마다 첫 프레임은 앞 구간에서 넘어오는 작업이 섞이므로 빼고 계산한다.
+// ---------------------------------------------------------------------------
+
+var bench = null;
+var BENCH_PHASES = [ "점 찍는 중 (0 → 40만)", "40만 점 이후 3초", "자동 비틀기 5초" ];
+
+function startBenchmark()
+{
+    if ( bench ) return;
+    hideInfo();
+    autoTwist = false;
+    setTwist( 0, false );           // 비틀기를 0으로 되돌리고 재귀 분할 정점을 다시 만든다
+    resetCanvases();                // 무작위 점은 처음부터
+    bench = { phase: 0, t: 0, frames: [ [], [], [] ] };
+    updateRuleUI();
+}
+
+function benchFrame( rawDt, jsMs )
+{
+    var b = bench;
+    b.frames[ b.phase ].push( [ rawDt * 1000, jsMs ] );
+    b.t += rawDt;
+    if ( b.phase === 0 && carpetCanvas.full() ) { b.phase = 1; b.t = 0; }
+    else if ( b.phase === 1 && b.t >= 3 ) { b.phase = 2; b.t = 0; autoTwist = true; }
+    else if ( b.phase === 2 && b.t >= 5 ) finishBenchmark();
+}
+
+function finishBenchmark()
+{
+    var rows = bench.frames.map( function ( f, i ) {
+        var n = 0, dtSum = 0, jsSum = 0, worst = 0;
+        for ( var k = 1; k < f.length; ++k ) {
+            n++;
+            dtSum += f[k][0];
+            jsSum += f[k][1];
+            worst = Math.max( worst, f[k][0] );
+        }
+        return { name: BENCH_PHASES[i], frames: n, fps: 1000 * n / dtSum, js: jsSum / n, worst: worst };
+    });
+    bench = null;
+    autoTwist = false;
+    setTwist( 0, false );
+
+    var ext = gl.getExtension( "WEBGL_debug_renderer_info" );
+    var renderer = ext ? gl.getParameter( ext.UNMASKED_RENDERER_WEBGL ) : gl.getParameter( gl.RENDERER );
+    var html = "<b>성능 측정 결과</b> · " + renderer + "<br>캔버스 " + canvas.width + "×" + canvas.height +
+               " (devicePixelRatio " + ( window.devicePixelRatio || 1 ) + ")" +
+               "<table id='benchTable'><tr><th>구간</th><th>프레임</th><th>평균 FPS</th><th>JS ms</th><th>가장 긴 프레임</th></tr>";
+    rows.forEach( function ( r ) {
+        html += "<tr><td>" + r.name + "</td><td>" + r.frames + "</td><td>" + r.fps.toFixed( 1 ) + "</td><td>" +
+                r.js.toFixed( 2 ) + "</td><td>" + r.worst.toFixed( 1 ) + " ms</td></tr>";
+    });
+    document.getElementById( "benchText" ).innerHTML = html + "</table>";
+    console.table( rows );
+    updateRuleUI();
+}
+
+
+// ---------------------------------------------------------------------------
 //  렌더링
 // ---------------------------------------------------------------------------
 
 function render( now )
 {
     now = now || performance.now();
-    var dt = lastTime ? Math.min( ( now - lastTime ) / 1000, 0.1 ) : 1 / 60;
+    var rawDt = lastTime ? ( now - lastTime ) / 1000 : 1 / 60;   // 실제 프레임 간격 (성능 측정용)
+    var dt = Math.min( rawDt, 0.1 );                              // 이동 계산에는 너무 긴 간격을 자른다
     lastTime = now;
     var t0 = performance.now();
 
@@ -298,8 +363,10 @@ function render( now )
     setLights( viewMatrix );
     drawScene( false );
 
-    frameMs = 0.9 * frameMs + 0.1 * ( performance.now() - t0 );
+    var jsMs = performance.now() - t0;
+    frameMs = 0.9 * frameMs + 0.1 * jsMs;
     fps = 0.9 * fps + 0.1 * ( 1 / dt );
+    if ( bench ) benchFrame( rawDt, jsMs );
     hudTimer += dt;
     if ( hudTimer > 0.25 ) {
         hudTimer = 0;
@@ -351,6 +418,7 @@ function setupUI()
     document.getElementById( "resetBtn" ).onclick  = function () { resetCanvases(); this.blur(); };
     document.getElementById( "hangBtn" ).onclick   = function () { hangCurrent(); this.blur(); };
     document.getElementById( "mipBtn" ).onclick    = function () { toggleMipmap(); updateRuleUI(); this.blur(); };
+    document.getElementById( "benchBtn" ).onclick  = function () { startBenchmark(); this.blur(); };
 
     window.addEventListener( "keydown", onKeyDown );
     window.addEventListener( "keyup", function ( e ) { keys[ e.code ] = false; } );
@@ -396,6 +464,7 @@ function onKeyDown( e )
         case "KeyM": toggleMipmap(); updateRuleUI(); break;
         case "KeyT": toggleAutoTwist(); break;
         case "KeyU": document.body.classList.toggle( "hide-ui" ); break;
+        case "KeyB": startBenchmark(); break;
         case "Escape": hideInfo(); break;
     }
 }
@@ -460,6 +529,10 @@ function updateHUD()
     var cov = gen.coverage();
     setText( "hudCover", "4단계 " + pct( cov[0] ) + " · 5단계 " + pct( cov[1] ) );
     setText( "hudFps", Math.round( fps ) + " FPS · 프레임 " + frameMs.toFixed( 1 ) + " ms" );
+    if ( bench ) {
+        setText( "benchText", "성능 측정 중 " + ( bench.phase + 1 ) + "/3: " + BENCH_PHASES[ bench.phase ] +
+                              " · " + fmt( gen.total ) + "점" );
+    }
     updateMeasureTable();
     if ( selected ) showInfo( selected );
 }
