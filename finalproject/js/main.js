@@ -31,7 +31,7 @@ var GASKET_POINTS = 200000;
 var GASKET_LEVEL = 6;
 var MAX_LEVEL = 6;
 var HIER_MAX_LEVEL = 4;         // 계층 모델은 매 프레임 순회하므로 4단계(잎 4,096개)까지만
-var LIVE_REBUILD_LIMIT = 250000; // 비틀기를 끄는 동안 정점이 이보다 많으면 손을 뗄 때 다시 만든다
+var LIVE_REBUILD_LIMIT = 250000; // 비틀기 슬라이더를 움직이는 동안 정점이 이보다 많으면 손을 뗄 때 다시 만든다
 var HANG_MIN = 100000;          // 규칙을 바꿀 때 이만큼 이상 찍힌 그림만 옆 벽에 건다
 
 var recursionLevel = 5;
@@ -191,7 +191,7 @@ function applyCells( cells )
     updateRuleUI();
 }
 
-// 비틀기: live가 true이면 슬라이더를 끄는 중(input), false이면 손을 뗀 뒤(change)
+// 비틀기: live가 true이면 슬라이더를 움직이는 중(input), false이면 손을 뗀 뒤(change)
 function setTwist( twist, live )
 {
     setRule( Rule.cells, twist );
@@ -402,7 +402,7 @@ function setupUI()
         };
     }
 
-    // 슬라이더를 끄는 동안(input)은 계층 모델과 무작위 점이 바로 따라오고,
+    // 슬라이더를 움직이는 동안(input)은 계층 모델과 무작위 점이 바로 따라오고,
     // 손을 떼면(change) 재귀 분할 정점까지 모두 다시 만든다 (과제 1의 input / change 차이)
     var twist = document.getElementById( "twist" );
     twist.addEventListener( "input", function () { setTwist( parseFloat( twist.value ), true ); } );
