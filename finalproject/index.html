@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Fractal Gallery</title>
+<link rel="stylesheet" href="css/style.css">
+
+<!-- ======================================================================
+     1) 전시실 shader: 방, 액자, 그림을 모두 그린다
+        조명은 단편 shader에서 계산한다 (집중광 7개 + 주변광)
+     ====================================================================== -->
+<script id="lit-vertex" type="x-shader/x-vertex">
+attribute vec4 vPosition;
+attribute vec3 vNormal;
+attribute vec2 vTexCoord;
+attribute float vCell;          // 칸 번호 0 ~ 8. 칸 구분이 없는 물체는 -1
+
+uniform mat4 modelMatrix;
+uniform mat4 viewMatrix;
+uniform mat4 projectionMatrix;
+uniform bool uColorCells;       // 칸별 색 보기
+uniform vec3 uPalette[9];
+uniform vec3 uInk;
+
+varying vec3 fPosition;         // 눈 좌표의 위치
+varying vec3 fNormal;           // 눈 좌표의 법선
+varying vec2 fTexCoord;
+varying vec3 fInk;
+
+void main()
+{
+    vec4 eyePosition = viewMatrix * modelMatrix * vPosition;
+    fPosition = eyePosition.xyz;
+
+    // 법선은 방향이므로 w = 0. 축에 나란한 상자만 늘리므로 정규화만 하면 방향이 맞다
+    fNormal = ( viewMatrix * modelMatrix * vec4( vNormal, 0.0 ) ).xyz;
+    fTexCoord = vTexCoord;
+
+    // uniform 배열을 변수로 인덱싱하는 것은 정점 shader에서만 보장되므로 색은 여기서 고른다
+    fInk = uInk;
+    if ( uColorCells && vCell >= 0.0 ) fInk = uPalette[ int( vCell + 0.5 ) ];
+
+    gl_Position = projectionMatrix * eyePosition;
+}
+</script>
+
+<script id="lit-fragment" type="x-shader/x-fragment">
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+#else
+    precision mediump float;
+#endif
+
+const int NUM_SPOTS = 7;
+
+varying vec3 fPosition;
+varying vec3 fNormal;
+varying vec2 fTexCoord;
+varying vec3 fInk;
+
+uniform int uMode;              // 0: 단색 uColor, 1: 텍스처, 2: 잉크(정점 shader에서 정한 색)
+uniform vec4 uColor;
+uniform sampler2D uTexture;
+
+uniform vec3 uSpotPos[NUM_SPOTS];   // 눈 좌표
+uniform vec3 uSpotDir[NUM_SPOTS];   // 눈 좌표, 단위 벡터
+uniform float uSpotCutoff;          // cos(컷오프 각)
+uniform float uSpotExponent;
+uniform vec3 uLightColor;
+uniform vec3 uAmbient;
+uniform float uSpecular;
+uniform float uShininess;
+
+uniform int uPick;              // 1이면 고르기용 고유 색만 낸다 (11강 색상으로 선택하기)
+uniform vec4 uPickColor;
+
+void main()
+{
+    if ( uPick == 1 ) {
+        gl_FragColor = uPickColor;
+        return;
+    }
+
+    vec3 base = uColor.rgb;
+    if ( uMode == 1 ) base = texture2D( uTexture, fTexCoord ).rgb;
+    else if ( uMode == 2 ) base = fInk;
+
+    vec3 N = normalize( fNormal );
+    vec3 E = normalize( -fPosition );
+    vec3 color = uAmbient * base;
+
+    for ( int i = 0; i < NUM_SPOTS; ++i ) {
+        vec3 toLight = uSpotPos[i] - fPosition;
+        float d = length( toLight );
+        vec3 L = toLight / d;
+
+        // 집중광: 광원 축과 이루는 각의 cos가 컷오프보다 작으면 빛이 닿지 않는다 (08강 p.25)
+        float c = dot( -L, uSpotDir[i] );
+        if ( c < uSpotCutoff ) continue;
+        float spot = pow( c, uSpotExponent ) * smoothstep( uSpotCutoff, uSpotCutoff + 0.04, c );
+
+        // 거리 항 1 / (a + b d + c d^2) (08강 p.24)
+        float atten = 1.0 / ( 1.0 + 0.05 * d + 0.03 * d * d );
+
+        float Kd = max( dot( L, N ), 0.0 );
+        vec3 H = normalize( L + E );
+        float Ks = 0.0;
+        if ( Kd > 0.0 ) Ks = pow( max( dot( N, H ), 0.0 ), uShininess );
+
+        color += spot * atten * uLightColor * ( Kd * base + Ks * uSpecular );
+    }
+
+    gl_FragColor = vec4( color, 1.0 );
+}
+</script>
+
+<!-- ======================================================================
+     2) 점 shader: 무작위 점을 512 x 512 캔버스 텍스처(FBO)에 찍는다
+     ====================================================================== -->
+<script id="point-vertex" type="x-shader/x-vertex">
+attribute vec2 vPoint;          // 프랙탈 좌표
+attribute float vCell;          // 이 점을 만들 때 고른 칸 번호
+
+uniform vec4 uFit;              // (축척, 중심 x, 중심 y, -): 그림 전체를 캔버스 안에 맞춘다
+uniform bool uColorCells;
+uniform vec3 uPalette[9];
+uniform vec3 uInk;
+
+varying vec3 fColor;
+
+void main()
+{
+    vec2 q = ( vPoint - uFit.yz ) * uFit.x + 0.5;       // 캔버스 좌표 [0, 1]
+    gl_Position = vec4( 2.0 * q - 1.0, 0.0, 1.0 );      // 클립 좌표 [-1, 1]
+    gl_PointSize = 1.0;
+
+    fColor = uInk;
+    if ( uColorCells ) fColor = uPalette[ int( vCell + 0.5 ) ];
+}
+</script>
+
+<script id="point-fragment" type="x-shader/x-fragment">
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+#else
+    precision mediump float;
+#endif
+
+varying vec3 fColor;
+
+void main()
+{
+    gl_FragColor = vec4( fColor, 1.0 );
+}
+</script>
+
+<!-- ======================================================================
+     3) 복사 shader: 캔버스 텍스처를 다른 텍스처로 옮겨 그린다 (지난 작품 걸기)
+        11강 p.16 두 번째 프로그램과 같은 구조에, 단색 사각형 모드를 더했다
+     ====================================================================== -->
+<script id="copy-vertex" type="x-shader/x-vertex">
+attribute vec2 vPosition;       // (0,0) ~ (1,1)
+uniform vec4 uRect;             // 그릴 영역 (x0, y0, x1, y1), 캔버스 좌표
+
+varying vec2 fTexCoord;
+
+void main()
+{
+    vec2 q = mix( uRect.xy, uRect.zw, vPosition );
+    gl_Position = vec4( 2.0 * q - 1.0, 0.0, 1.0 );
+    fTexCoord = vPosition;
+}
+</script>
+
+<script id="copy-fragment" type="x-shader/x-fragment">
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+#else
+    precision mediump float;
+#endif
+
+varying vec2 fTexCoord;
+uniform sampler2D uTexture;
+uniform bool uSolid;
+uniform vec4 uSolidColor;
+
+void main()
+{
+    if ( uSolid ) gl_FragColor = uSolidColor;
+    else gl_FragColor = texture2D( uTexture, fTexCoord );
+}
+</script>
+
+<script src="Common/webgl-utils.js"></script>
+<script src="Common/initShaders.js"></script>
+<script src="Common/MV.js"></script>
+<script src="js/fractal.js"></script>
+<script src="js/room.js"></script>
+<script src="js/camera.js"></script>
+<script src="js/canvas.js"></script>
+<script src="js/gallery.js"></script>
+<script src="js/picking.js"></script>
+<script src="js/main.js"></script>
+</head>
+
+<body>
+<canvas id="gl-canvas">
+이 브라우저는 HTML5 canvas를 지원하지 않습니다.
+</canvas>
+
+<!-- 상태 표시 -->
+<div id="hud" class="panel">
+    <div class="title">프랙탈 가상 전시실</div>
+    <div class="row">규칙 <b id="hudRule"></b></div>
+    <div class="row">이론 차원 <b id="hudDim"></b></div>
+    <div class="row">재귀 분할 <b id="hudRec"></b></div>
+    <div class="row">계층 모델 <b id="hudHier"></b></div>
+    <div class="row">무작위 점 <b id="hudChaos"></b></div>
+    <div class="row">커버리지 <b id="hudCover"></b></div>
+    <div class="row">성능 <b id="hudFps"></b></div>
+</div>
+
+<!-- 규칙 편집기 -->
+<div id="rule" class="panel">
+    <div class="title">규칙 편집기</div>
+    <div class="note">남길 칸을 누르세요</div>
+    <div id="ruleGrid">
+        <button data-cell="6"></button><button data-cell="7"></button><button data-cell="8"></button>
+        <button data-cell="3"></button><button data-cell="4"></button><button data-cell="5"></button>
+        <button data-cell="0"></button><button data-cell="1"></button><button data-cell="2"></button>
+    </div>
+    <div id="presets">
+        <button data-preset="carpet">Carpet</button>
+        <button data-preset="vicsekX">Vicsek X</button>
+        <button data-preset="vicsekP">Vicsek +</button>
+        <button data-preset="triangle">삼각형</button>
+        <button data-preset="diagonal">대각선</button>
+        <button data-preset="full">9칸</button>
+    </div>
+    <div class="row">
+        비틀기 <input id="twist" type="range" min="0" max="180" step="1" value="0">
+        <span id="twistText">0</span>°
+    </div>
+    <div class="row"><label><input id="autoTwist" type="checkbox"> 자동 비틀기 (T)</label></div>
+    <div class="row">
+        재귀 단계
+        <button id="levelDown">−</button>
+        <span id="levelText">5</span>
+        <button id="levelUp">+</button>
+    </div>
+    <div class="buttons">
+        <button id="colorBtn">칸별 색 (C)</button>
+        <button id="resetBtn">다시 그리기 (R)</button>
+        <button id="hangBtn">지금 그림 걸기 (H)</button>
+        <button id="mipBtn">밉맵 켬 (M)</button>
+    </div>
+</div>
+
+<!-- 계측 기록 -->
+<div id="measure" class="panel">
+    <div class="title">무작위 점 계측</div>
+    <table id="measureTable"></table>
+    <div id="couponText" class="note"></div>
+</div>
+
+<!-- 작품 설명판 (클릭하면 표시) -->
+<div id="info" class="panel hidden">
+    <div class="title" id="infoTitle"></div>
+    <div id="infoBody"></div>
+</div>
+
+<div id="help" class="panel">
+    W/S·↑/↓ 이동 · A/D 옆걸음 · ←/→ 회전 · 마우스 끌기 회전 · 작품 클릭: 앞으로 이동<br>
+    1~6 시점 · [ ] 재귀 단계 · C 칸별 색 · R 다시 그리기 · H 그림 걸기 · M 밉맵 · T 자동 비틀기 · U 화면 정보 숨기기
+</div>
+</body>
+</html>

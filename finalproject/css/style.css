@@ -1,0 +1,96 @@
+/* 전시실 화면: 캔버스를 창 전체에 깔고, 정보 창은 그 위에 반투명으로 띄운다 */
+
+html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #141416;
+    font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    font-size: 12px;
+    color: #e8ecf4;
+}
+
+#gl-canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    cursor: grab;
+}
+
+.panel {
+    position: absolute;
+    background: rgba( 12, 18, 34, 0.78 );
+    border: 1px solid rgba( 140, 185, 232, 0.25 );
+    border-radius: 6px;
+    padding: 10px 12px;
+    line-height: 1.55;
+}
+
+.panel .title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #8cb9e8;
+    margin-bottom: 4px;
+}
+
+.panel .note {
+    color: #9aa6bb;
+    font-size: 11px;
+}
+
+.panel b {
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.hidden { display: none; }
+body.hide-ui .panel { display: none; }
+
+#hud     { left: 12px;  top: 12px; width: 330px; }
+#rule    { right: 12px; top: 12px; width: 236px; }
+#measure { left: 12px;  bottom: 58px; width: 330px; }
+#info    { right: 12px; bottom: 58px; width: 300px; }
+#help    { left: 50%; bottom: 10px; transform: translateX( -50% ); font-size: 11px; color: #b8c2d6; text-align: center; white-space: nowrap; }
+
+button {
+    font: inherit;
+    color: #e8ecf4;
+    background: #1d2a48;
+    border: 1px solid #36507e;
+    border-radius: 4px;
+    padding: 3px 7px;
+    cursor: pointer;
+}
+button:hover { background: #2c3f69; }
+button.on { background: #2c7bd6; border-color: #8cb9e8; }
+
+#ruleGrid {
+    display: grid;
+    grid-template-columns: repeat( 3, 40px );
+    grid-gap: 4px;
+    margin: 6px 0 8px;
+}
+#ruleGrid button {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    background: #2a3346;
+    border-color: #3d4a63;
+}
+#ruleGrid button.on { background: #0e2c7c; border: 2px solid #8cb9e8; }
+
+#presets { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+#presets button { padding: 2px 6px; font-size: 11px; }
+
+.row { margin: 3px 0; }
+.buttons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+input[type=range] { width: 110px; vertical-align: middle; }
+
+#measureTable { border-collapse: collapse; width: 100%; margin: 4px 0 6px; }
+#measureTable th, #measureTable td {
+    border-bottom: 1px solid rgba( 140, 185, 232, 0.18 );
+    padding: 2px 4px;
+    text-align: right;
+}
+#measureTable th { color: #8cb9e8; font-weight: 600; }
+#measureTable td:first-child, #measureTable th:first-child { text-align: left; }
